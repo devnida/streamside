@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=streamside
+GenericName=Twitch viewer
+Comment=Watch a Twitch stream and its chat in one window
+Exec=streamside %U
+Icon=video-television
+Terminal=false
+Categories=AudioVideo;Video;Player;Network;
+Keywords=twitch;stream;chat;mpv;
+StartupWMClass=streamside

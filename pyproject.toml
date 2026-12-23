@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "streamside"
+dynamic = ["version"]
+description = "Watch a Twitch stream and its chat side by side in one lightweight native window (mpv + Qt)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.5",
+    "python-mpv>=1.0",
+    "streamlink>=6.0",
+]
+keywords = ["twitch", "mpv", "streamlink", "chat", "qt"]
+classifiers = [
+    "Environment :: X11 Applications :: Qt",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Video :: Display",
+]
+
+[project.scripts]
+streamside = "streamside.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "streamside.__version__" }
+
+[tool.setuptools.package-data]
+streamside = ["*.svg"]

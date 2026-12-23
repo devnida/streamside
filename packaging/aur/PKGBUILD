@@ -1,0 +1,32 @@
+# Maintainer: devnida <167542932+devnida@users.noreply.github.com>
+pkgname=streamside-git
+_pkgname=streamside
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Watch a Twitch stream and its chat side by side in one lightweight native window (mpv + Qt)"
+arch=(any)
+url="https://github.com/devnida/streamside"
+license=(MIT)
+depends=(python pyside6 python-mpv streamlink mpv)
+makedepends=(git python-build python-installer python-setuptools python-wheel)
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+  cd "$_pkgname"
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+build() {
+  cd "$_pkgname"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$_pkgname"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 packaging/streamside.desktop "$pkgdir/usr/share/applications/streamside.desktop"
+}

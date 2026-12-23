@@ -10,17 +10,19 @@ import time
 import zlib
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QImage, QTextCursor, QTextDocument
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QObject, QRectF, QStandardPaths, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QImage, QImageReader, QTextCursor, QTextDocument, QTextFormat
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkRequest
 from PySide6.QtWebSockets import QWebSocket
-from PySide6.QtWidgets import QLabel, QLineEdit, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QTextBrowser, QToolTip, QVBoxLayout, QWidget
 
 from .auth import Account
 
 IRC_URL = "wss://irc-ws.chat.twitch.tv:443"
 EMOTE_HEIGHT = 28  # logical pixels
+BADGE_SIZE = 18  # logical pixels
 MAX_MESSAGES = 400
+ANIMATION_TICK = 20  # ms between checks for due emote frames
 
 _TAG_ESCAPES = {"\\s": " ", "\\:": ";", "\\\\": "\\", "\\r": "\r", "\\n": "\n"}
 _URL_RE = re.compile(r"^(https?://|www\.)\S+$", re.IGNORECASE)
@@ -65,6 +67,7 @@ class IrcClient(QObject):
         self.account = account
         self.channel = ""
         self.own_color = ""
+        self.own_badges = ""
         self.own_name = account.username if account else ""
         self._closing = False
         self._backoff = 1
@@ -96,6 +99,8 @@ class IrcClient(QObject):
         self.message.emit({
             "kind": "action" if action else "msg",
             "user": self.own_name,
+            "login": self.account.username,
+            "badges": self.own_badges,
             "color": self.own_color,
             "text": text[4:] if action else text,
             "emotes": "",
@@ -147,6 +152,8 @@ class IrcClient(QObject):
             self.message.emit({
                 "kind": "action" if action else "msg",
                 "user": tags.get("display-name") or prefix.split("!")[0],
+                "login": prefix.split("!")[0],
+                "badges": tags.get("badges", ""),
                 "color": tags.get("color", ""),
                 "text": text[8:-1] if action else text,
                 "emotes": tags.get("emotes", ""),
@@ -160,6 +167,8 @@ class IrcClient(QObject):
                 self.message.emit({
                     "kind": "msg",
                     "user": tags.get("display-name", ""),
+                    "login": tags.get("login", ""),
+                    "badges": tags.get("badges", ""),
                     "color": tags.get("color", ""),
                     "text": params[1],
                     "emotes": tags.get("emotes", ""),
@@ -170,6 +179,7 @@ class IrcClient(QObject):
             self.state.emit("")
         elif command == "USERSTATE":
             self.own_color = tags.get("color", self.own_color)
+            self.own_badges = tags.get("badges", self.own_badges)
             self.own_name = tags.get("display-name", self.own_name)
         elif command == "NOTICE" and params:
             notice = params[-1]
@@ -193,8 +203,46 @@ def twitch_emote_url(emote_id: str) -> str:
     return f"https://static-cdn.jtvnw.net/emoticons/v2/{emote_id}/default/dark/2.0"
 
 
+def _scaled(img: QImage) -> QImage:
+    img.setDevicePixelRatio(img.height() / EMOTE_HEIGHT)
+    return img
+
+
+class Animation:
+    """Endless GIF/WebP playback, decoding one frame at a time to save memory."""
+
+    def __init__(self, data: bytes):
+        self._data = QByteArray(data)
+        self._due = 0.0
+        self._rewind()
+
+    def _rewind(self):
+        self._buffer = QBuffer()
+        self._buffer.setData(self._data)
+        self._buffer.open(QBuffer.ReadOnly)
+        self._reader = QImageReader(self._buffer)
+
+    def advance(self, now: float) -> QImage | None:
+        """Return the next frame if it is due at `now` (seconds), else None."""
+        if now < self._due:
+            return None
+        img = self._reader.read()
+        if img.isNull():
+            self._rewind()
+            img = self._reader.read()
+            if img.isNull():
+                self._due = float("inf")
+                return None
+        delay = self._reader.nextImageDelay()
+        # Like browsers, treat (nearly) zero delays as 100 ms
+        delay = (delay if delay > 10 else 100) / 1000
+        # Keep the cadence, unless the emote was off screen for a while
+        self._due = self._due + delay if now - self._due < delay else now + delay
+        return _scaled(img)
+
+
 class EmoteStore(QObject):
-    """Name→URL maps for 7TV, BTTV and FFZ, plus a downloaded image cache."""
+    """Emote maps for 7TV, BTTV and FFZ, Twitch badges, and an image cache."""
 
     image_ready = Signal(str)
 
@@ -208,13 +256,27 @@ class EmoteStore(QObject):
         self.nam.setCache(cache)
         self.global_emotes: dict[str, str] = {}
         self.channel_emotes: dict[str, str] = {}
+        # "set/version" → (image URL, title)
+        self.global_badges: dict[str, tuple[str, str]] = {}
+        self.channel_badges: dict[str, tuple[str, str]] = {}
+        self.bots: set[str] = set()  # logins of known bots, from FFZ
         self.images: dict[str, QImage] = {}
+        self.animations: dict[str, Animation] = {}
         self._pending: set[str] = set()
         self._channel_gen = 0
         self._load_globals()
 
     def lookup(self, word: str) -> str | None:
         return self.channel_emotes.get(word) or self.global_emotes.get(word)
+
+    def badges(self, tag: str, login: str) -> list[tuple[str, str]]:
+        """Resolve an IRC `badges` tag to (image URL, title) pairs."""
+        keys = [key for key in tag.split(",") if key]
+        # Many bots chat from ordinary accounts, without Twitch's bot badge
+        if login.lower() in self.bots and not any(k.startswith("bot-badge/") for k in keys):
+            keys.insert(0, "bot-badge/1")
+        found = (self.channel_badges.get(k) or self.global_badges.get(k) for k in keys)
+        return [badge for badge in found if badge]
 
     def image(self, url: str) -> QImage | None:
         img = self.images.get(url)
@@ -228,7 +290,9 @@ class EmoteStore(QObject):
         self._channel_gen += 1
         gen = self._channel_gen
         self.channel_emotes = {}
+        self.channel_badges = {}
         target = self.channel_emotes
+        badges = self.channel_badges  # replaced, not mutated, on the next join
 
         def add(mapping):
             if gen == self._channel_gen:
@@ -240,6 +304,8 @@ class EmoteStore(QObject):
                        lambda d: add(self._parse_bttv(d.get("channelEmotes", []) + d.get("sharedEmotes", []))))
         self._get_json(f"https://api.betterttv.net/3/cached/frankerfacez/users/twitch/{room_id}",
                        lambda d: add(self._parse_ffz(d)))
+        self._get_json(f"https://api.ivr.fi/v2/twitch/badges/channel?id={room_id}",
+                       lambda d: badges.update(self._parse_badges(d)))
 
     # --- internals -------------------------------------------------------
     @staticmethod
@@ -256,6 +322,11 @@ class EmoteStore(QObject):
                        lambda d: self.global_emotes.update(self._parse_bttv(d)))
         self._get_json("https://api.betterttv.net/3/cached/frankerfacez/emotes/global",
                        lambda d: self.global_emotes.update(self._parse_ffz(d)))
+        # Twitch's own badge API needs a login; IVR mirrors it publicly
+        self._get_json("https://api.ivr.fi/v2/twitch/badges/global",
+                       lambda d: self.global_badges.update(self._parse_badges(d)))
+        self._get_json("https://api.frankerfacez.com/v1/badge/bot",
+                       lambda d: self.bots.update(n.lower() for names in d["users"].values() for n in names))
 
     def _get_json(self, url: str, callback):
         reply = self.nam.get(self._request(url))
@@ -287,18 +358,32 @@ class EmoteStore(QObject):
         for e in emotes if isinstance(emotes, list) else []:
             images = e.get("images") or {}
             url = images.get("2x") or images.get("1x")
+            if e.get("animated") and e.get("id"):  # the plain URLs are stills
+                url = f"https://cdn.betterttv.net/frankerfacez_emote/{e['id']}/animated/2"
             if e.get("code") and url:
                 out[e["code"]] = url
         return out
 
+    @staticmethod
+    def _parse_badges(sets) -> dict[str, tuple[str, str]]:
+        return {f"{s['set_id']}/{v['id']}": (v["image_url_2x"], v.get("title") or s["set_id"])
+                for s in sets for v in s["versions"]}
+
     def _on_image(self, reply, url: str):
         self._pending.discard(url)
-        img = QImage.fromData(bytes(reply.readAll()))
+        data = bytes(reply.readAll())
+        img = QImage.fromData(data)
         reply.deleteLater()
         if img.isNull():
             return
-        img.setDevicePixelRatio(img.height() / EMOTE_HEIGHT)
-        self.images[url] = img
+        self.images[url] = _scaled(img)
+        buffer = QBuffer()
+        buffer.setData(data)
+        buffer.open(QBuffer.ReadOnly)
+        reader = QImageReader(buffer)
+        # imageCount() is 0 when the format cannot tell without decoding
+        if reader.supportsAnimation() and reader.imageCount() != 1:
+            self.animations[url] = Animation(data)
         self.image_ready.emit(url)
 
 
@@ -335,6 +420,13 @@ class ChatView(QTextBrowser):
         self._relayout = QTimer(self, singleShot=True, interval=150)
         self._relayout.timeout.connect(self._do_relayout)
         store.image_ready.connect(self._on_image)
+        # Animated emotes on screen: url → document rects; None = needs a rescan
+        self._visible: dict[str, list[QRectF]] | None = None
+        self._animate = QTimer(self, interval=ANIMATION_TICK)
+        self._animate.timeout.connect(self._next_frames)
+        self.document().contentsChanged.connect(self._rescan)
+        self.document().documentLayout().documentSizeChanged.connect(self._rescan)
+        self.verticalScrollBar().valueChanged.connect(self._rescan)
 
     def add(self, msg: dict):
         self._queue.append(msg)
@@ -359,8 +451,95 @@ class ChatView(QTextBrowser):
         at_bottom = bar.value() >= bar.maximum() - 4
         doc = self.document()
         doc.markContentsDirty(0, doc.characterCount())
+        self._rescan()
         if at_bottom:
             bar.setValue(bar.maximum())
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.ToolTip:  # emote or badge name
+            pos = event.pos()
+            pos.setX(pos.x() + self.horizontalScrollBar().value())
+            pos.setY(pos.y() + self.verticalScrollBar().value())
+            title = self.document().documentLayout().formatAt(pos).property(QTextFormat.ImageTitle)
+            if title:
+                QToolTip.showText(event.globalPos(), f"<span>{html.escape(title)}</span>", self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().viewportEvent(event)
+
+    # --- animated emotes --------------------------------------------------
+    def _rescan(self, *_):
+        self._visible = None
+        if self.store.animations and self.isVisible() and not self._animate.isActive():
+            self._animate.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rescan()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._rescan()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._animate.stop()
+
+    def _find_visible(self) -> dict[str, list[QRectF]]:
+        found: dict[str, list[QRectF]] = {}
+        doc = self.document()
+        layout = doc.documentLayout()
+        top = self.verticalScrollBar().value()
+        bottom = top + self.viewport().height()
+        block = self.cursorForPosition(self.viewport().rect().topLeft()).block()
+        while block.isValid():
+            origin = layout.blockBoundingRect(block).topLeft()
+            if origin.y() > bottom:
+                break
+            text_layout = block.layout()
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                it += 1
+                fmt = fragment.charFormat()
+                if not fmt.isImageFormat():
+                    continue
+                url = fmt.toImageFormat().name()
+                if url not in self.store.animations:
+                    continue
+                # Identical neighbouring emotes share one fragment
+                first = fragment.position() - block.position()
+                for pos in range(first, first + fragment.length()):
+                    line = text_layout.lineForTextPosition(pos)
+                    if not line.isValid():
+                        continue
+                    x1, x2 = line.cursorToX(pos)[0], line.cursorToX(pos + 1)[0]
+                    rect = QRectF(x1, line.y(), x2 - x1, line.height()).translated(origin)
+                    if rect.bottom() >= top and rect.top() <= bottom:
+                        found.setdefault(url, []).append(rect)
+            block = block.next()
+        return found
+
+    def _next_frames(self):
+        window = self.window().windowHandle()
+        if window is not None and not window.isExposed():
+            return
+        if self._visible is None:
+            self._visible = self._find_visible()
+        if not self._visible:
+            self._animate.stop()  # _rescan() starts it again
+            return
+        now = time.monotonic()
+        dx, dy = -self.horizontalScrollBar().value(), -self.verticalScrollBar().value()
+        for url, rects in self._visible.items():
+            frame = self.store.animations[url].advance(now)
+            if frame is None:
+                continue
+            self.store.images[url] = frame
+            self.document().addResource(QTextDocument.ImageResource, QUrl(url), frame)
+            for rect in rects:
+                self.viewport().update(rect.translated(dx, dy).toAlignedRect().adjusted(-1, -1, 1, 1))
 
     def _flush(self):
         if not self._queue:
@@ -385,7 +564,11 @@ class ChatView(QTextBrowser):
         user = msg["user"]
         color = readable_color(msg.get("color", ""), user)
         body = self._content(msg["text"], msg.get("emotes", ""))
-        name = f'<b><span style="color:{color}">{html.escape(user)}</span></b>'
+        badges = "".join(
+            f'<img src="{html.escape(url)}" title="{html.escape(title)}" width="{BADGE_SIZE}" '
+            f'height="{BADGE_SIZE}" style="vertical-align:middle"> '
+            for url, title in self.store.badges(msg.get("badges", ""), msg.get("login", "")))
+        name = f'{badges}<b><span style="color:{color}">{html.escape(user)}</span></b>'
         if msg["kind"] == "action":
             line = f'{stamp}{name} <span style="color:{color}">{body}</span>'
         else:

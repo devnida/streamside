@@ -21,7 +21,9 @@ roughly the cost of mpv alone.
 - Video and chat in a single window, resized together (adjustable divider)
 - Hardware-accelerated decoding (`hwdec=auto-safe`: NVDEC, VA-API, …)
 - Twitch ad segments skipped by streamlink
-- Twitch, 7TV, BTTV and FFZ emotes (global and per channel)
+- Twitch, 7TV, BTTV and FFZ emotes, animated included (global and per channel)
+- Twitch badges (moderator, VIP, subscriber, …), with known bots marked;
+  hover a badge or emote for its name
 - Read-only chat out of the box; send messages when logged in
 - Mentions of your name highlighted, clickable links
 - Remembers channel, quality, volume, window size and divider position
@@ -101,8 +103,7 @@ Twitch's chat server.
 
 ## Limitations
 
-- Animated emotes show their first frame
-- No badges, replies or moderation tools (yet)
+- No replies or moderation tools (yet)
 - Linux only for now
 
 ## License

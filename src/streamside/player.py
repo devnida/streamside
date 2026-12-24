@@ -11,9 +11,10 @@ import sys
 import threading
 
 import mpv
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtWidgets import QLabel
 
 
 def _gl_proc_resolver():
@@ -58,9 +59,19 @@ class MpvWidget(QOpenGLWidget):
             cache="yes",
             demuxer_max_bytes="64MiB",
             volume=volume,
-            osd_font_size=30,
+            osd_level=0,  # messages are drawn by Qt, see show_message()
             ytdl="no",
         )
+        self._message = QLabel(self)
+        self._message.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._message.setStyleSheet(
+            "background: rgba(14, 14, 16, 190); color: #efeff1; border-radius: 4px;"
+            "padding: 6px 12px; font-size: 14pt;"
+        )
+        self._message.move(16, 16)
+        self._message.hide()
+        self._message_timer = QTimer(self, singleShot=True, interval=1000)
+        self._message_timer.timeout.connect(self._message.hide)
         self._ctx = None
         self._resolver = None
         self._frame_ready.connect(self.update, Qt.QueuedConnection)
@@ -98,6 +109,17 @@ class MpvWidget(QOpenGLWidget):
         self.mpv.terminate()
 
     # --- Controls --------------------------------------------------------
+    def show_message(self, text: str):
+        """Show a short on-screen message.
+
+        Not mpv's own OSD: on NVIDIA, drawing it over hardware-decoded (NV12)
+        frames corrupts the picture for as long as the text is visible.
+        """
+        self._message.setText(text)
+        self._message.adjustSize()
+        self._message.show()
+        self._message_timer.start()
+
     @property
     def volume(self) -> int:
         return int(self.mpv.volume or 0)
@@ -105,12 +127,12 @@ class MpvWidget(QOpenGLWidget):
     def change_volume(self, delta: int):
         vol = max(0, min(130, self.volume + delta))
         self.mpv.volume = vol
-        self.mpv.show_text(f"Volume: {vol}%")
+        self.show_message(f"Volume: {vol}%")
         self.volume_changed.emit(vol)
 
     def toggle_mute(self):
         self.mpv.mute = not self.mpv.mute
-        self.mpv.show_text("Muted" if self.mpv.mute else f"Volume: {self.volume}%")
+        self.show_message("Muted" if self.mpv.mute else f"Volume: {self.volume}%")
 
     def wheelEvent(self, event):
         steps = event.angleDelta().y() / 120

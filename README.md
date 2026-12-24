@@ -7,6 +7,8 @@
 
 Watch a Twitch stream and its chat side by side in **one lightweight native window**.
 
+![streamside showing a Twitch stream with its chat alongside](docs/screenshot.png)
+
 Video is played by [mpv](https://mpv.io) (embedded through libmpv, with hardware
 decoding), the stream is fetched by [streamlink](https://streamlink.github.io),
 and the chat is a native Qt view connected straight to Twitch IRC. Resize the

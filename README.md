@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/devnida/streamside)](https://github.com/devnida/streamside/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](https://www.python.org)
-[![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational.svg)](#requirements)
+[![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational.svg)](#requirements)
 
 Watch a Twitch stream and its chat side by side in **one lightweight native window**.
 
@@ -21,7 +21,7 @@ roughly the cost of mpv alone.
 ## Features
 
 - Video and chat in a single window, resized together (adjustable divider)
-- Hardware-accelerated decoding (`hwdec=auto-safe`: NVDEC, VA-API, …)
+- Hardware-accelerated decoding (`hwdec=auto-safe`: NVDEC, VA-API, VideoToolbox, …)
 - Twitch ad segments skipped by streamlink
 - Twitch, 7TV, BTTV and FFZ emotes, animated included (global and per channel)
 - Twitch badges (moderator, VIP, subscriber, …), with known bots marked;
@@ -32,9 +32,9 @@ roughly the cost of mpv alone.
 
 ## Requirements
 
-- Linux (Wayland or X11)
+- Linux (Wayland or X11) or macOS
 - Python 3.10+
-- `mpv` / `libmpv` (e.g. `pacman -S mpv`, `apt install libmpv2`)
+- `mpv` / `libmpv` (e.g. `pacman -S mpv`, `apt install libmpv2`, `brew install mpv`)
 - PySide6, python-mpv and streamlink (installed automatically by pip)
 
 ## Install
@@ -48,6 +48,19 @@ git clone https://github.com/devnida/streamside
 cd streamside/packaging/aur
 makepkg -si
 ```
+
+### macOS
+
+Build `streamside.app` (mpv, streamlink and Python are bundled inside it):
+
+```sh
+brew install mpv
+git clone https://github.com/devnida/streamside
+cd streamside
+packaging/macos/build.sh
+```
+
+Then drag `dist/streamside.app` to Applications.
 
 ### From source
 
@@ -76,7 +89,7 @@ streamside https://twitch.tv/xqc -q 480p   # …or link, with a quality
 
 | Key / mouse            | Action                       |
 |------------------------|------------------------------|
-| Mouse wheel, `↑` `↓`, `9` `0` | Volume                |
+| Slider in the top bar, mouse wheel, `↑` `↓`, `9` `0` | Volume |
 | `m`                    | Mute                         |
 | `Space`                | Pause                        |
 | `f`, `F11`, double-click | Fullscreen                 |
@@ -85,7 +98,8 @@ streamside https://twitch.tv/xqc -q 480p   # …or link, with a quality
 | `Ctrl+L`               | Jump to the channel box      |
 | `Ctrl+Q`               | Quit                         |
 
-Click the video first so it has keyboard focus.
+On macOS use `Cmd` instead of `Ctrl`. Click the video first so it has keyboard
+focus.
 
 ## Chat login
 
@@ -106,7 +120,7 @@ Twitch's chat server.
 ## Limitations
 
 - No replies or moderation tools (yet)
-- Linux only for now
+- No Windows version
 
 ## License
 

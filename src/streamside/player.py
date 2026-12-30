@@ -5,10 +5,20 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import locale
+import os
 import shutil
 import subprocess
 import sys
 import threading
+
+if sys.platform == "darwin":
+    # Only Homebrew's own Python looks for libraries in Homebrew's folders.
+    # ctypes reads this variable at lookup time, so setting it here is enough.
+    os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(filter(None, [
+        getattr(sys, "_MEIPASS", None),  # inside streamside.app
+        os.environ.get("DYLD_FALLBACK_LIBRARY_PATH"),
+        "/opt/homebrew/lib", "/usr/local/lib", "/usr/lib",
+    ]))
 
 import mpv
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -16,9 +26,22 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel
 
+MAX_VOLUME = 130  # percent; above 100 mpv amplifies
+
 
 def _gl_proc_resolver():
     """Return a function that resolves OpenGL symbols for the current platform."""
+    if sys.platform == "darwin":
+        # macOS has no GetProcAddress: symbols are exported by the framework
+        gl = ctypes.CDLL("/System/Library/Frameworks/OpenGL.framework/OpenGL")
+
+        def resolve_macos(_ctx, name):
+            try:
+                return ctypes.cast(getattr(gl, name.decode()), ctypes.c_void_p).value or 0
+            except AttributeError:
+                return 0
+
+        return resolve_macos
     if QGuiApplication.platformName() == "wayland":
         egl = ctypes.CDLL(ctypes.util.find_library("EGL") or "libEGL.so.1")
         fn = egl.eglGetProcAddress
@@ -42,6 +65,7 @@ class MpvWidget(QOpenGLWidget):
     fullscreen_requested = Signal()
     chat_toggle_requested = Signal()
     volume_changed = Signal(int)
+    mute_changed = Signal(bool)
 
     def __init__(self, volume: int = 70, parent=None):
         super().__init__(parent)
@@ -74,6 +98,7 @@ class MpvWidget(QOpenGLWidget):
         self._message_timer.timeout.connect(self._message.hide)
         self._ctx = None
         self._resolver = None
+        self._wheel = 0  # scroll distance not yet turned into a volume step
         self._frame_ready.connect(self.update, Qt.QueuedConnection)
 
     # --- OpenGL plumbing -------------------------------------------------
@@ -125,7 +150,10 @@ class MpvWidget(QOpenGLWidget):
         return int(self.mpv.volume or 0)
 
     def change_volume(self, delta: int):
-        vol = max(0, min(130, self.volume + delta))
+        self.set_volume(self.volume + delta)
+
+    def set_volume(self, volume: int):
+        vol = max(0, min(MAX_VOLUME, volume))
         self.mpv.volume = vol
         self.show_message(f"Volume: {vol}%")
         self.volume_changed.emit(vol)
@@ -133,11 +161,15 @@ class MpvWidget(QOpenGLWidget):
     def toggle_mute(self):
         self.mpv.mute = not self.mpv.mute
         self.show_message("Muted" if self.mpv.mute else f"Volume: {self.volume}%")
+        self.mute_changed.emit(bool(self.mpv.mute))
 
     def wheelEvent(self, event):
-        steps = event.angleDelta().y() / 120
+        # Trackpads send many tiny deltas: add them up to whole wheel notches
+        self._wheel += event.angleDelta().y()
+        steps = int(self._wheel / 120)
         if steps:
-            self.change_volume(int(5 * steps) or (5 if steps > 0 else -5))
+            self._wheel -= steps * 120
+            self.change_volume(5 * steps)
 
     def mouseDoubleClickEvent(self, _event):
         self.fullscreen_requested.emit()
@@ -183,6 +215,8 @@ class StreamSource(QObject):
 
     @staticmethod
     def _streamlink_cmd() -> list[str]:
+        if getattr(sys, "frozen", False):  # streamside.app bundles streamlink
+            return [sys.executable, "--run-streamlink"]
         exe = shutil.which("streamlink")
         return [exe] if exe else [sys.executable, "-m", "streamlink"]
 

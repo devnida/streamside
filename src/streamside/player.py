@@ -6,6 +6,7 @@ import ctypes
 import ctypes.util
 import locale
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -95,7 +96,8 @@ class MpvWidget(QOpenGLWidget):
         self._message.move(16, 16)
         self._message.hide()
         self._message_timer = QTimer(self, singleShot=True, interval=1000)
-        self._message_timer.timeout.connect(self._message.hide)
+        self._message_timer.timeout.connect(self._restore_notice)
+        self._notice = ""  # stays on screen, unlike messages
         self._ctx = None
         self._resolver = None
         self._wheel = 0  # scroll distance not yet turned into a volume step
@@ -144,6 +146,17 @@ class MpvWidget(QOpenGLWidget):
         self._message.adjustSize()
         self._message.show()
         self._message_timer.start()
+
+    def set_notice(self, text: str):
+        """Show text over the video until it is replaced; empty hides it."""
+        self._notice = text
+        if not self._message_timer.isActive():
+            self._restore_notice()
+
+    def _restore_notice(self):
+        self._message.setText(self._notice)
+        self._message.adjustSize()
+        self._message.setVisible(bool(self._notice))
 
     @property
     def volume(self) -> int:
@@ -205,6 +218,7 @@ class StreamSource(QObject):
     """
 
     status = Signal(str)
+    ad_notice = Signal(str)  # empty when the ads are over
     stopped = Signal(str)  # last error line, empty if stopped on purpose
 
     def __init__(self, player: MpvWidget, parent=None):
@@ -212,6 +226,7 @@ class StreamSource(QObject):
         self.player = player
         self._proc: subprocess.Popen | None = None
         self._generation = 0
+        self.ad_notice.connect(player.set_notice)
 
     @staticmethod
     def _streamlink_cmd() -> list[str]:
@@ -241,20 +256,34 @@ class StreamSource(QObject):
 
     def _watch(self, proc: subprocess.Popen, gen: int):
         last = ""
+        notice = ""
         for raw in proc.stderr:
             line = raw.decode(errors="replace").strip()
             if not line:
                 continue
-            if "Opening stream" in line:
+            if gen != self._generation:
+                continue  # keep draining the pipe, but another stream is on
+            if match := re.search(r"advertisement break of (\d+) second", line):
+                notice = f"Twitch ads: the video starts in up to {match.group(1)} seconds"
+                self.ad_notice.emit(notice)
+            elif "pre-roll ads" in line or "Filtering out segments" in line:
+                notice = notice or "Twitch ads: the video starts when they end"
+                self.ad_notice.emit(notice)
+            elif "Resuming stream output" in line:
+                notice = ""
+                self.ad_notice.emit("")
+            elif "Opening stream" in line:
                 self.status.emit(line.split("Opening stream:", 1)[-1].strip())
             elif line.startswith("error:") or "[error]" in line:
                 last = line.replace("error:", "").strip()
         proc.wait()
         if gen == self._generation:
+            self.ad_notice.emit("")
             self.stopped.emit(last or "The stream has ended")
 
     def stop(self):
         self._generation += 1
+        self.ad_notice.emit("")
         if self._proc is not None:
             self.player.mpv.command("stop")
             if self._proc.poll() is None:

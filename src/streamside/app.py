@@ -11,13 +11,13 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QSlider, QSplitter, QVBoxLayout, QWidget,
+    QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 from . import __version__
 from .auth import load_account
 from .chat import ChatPanel
-from .player import MAX_VOLUME, MpvWidget, StreamSource
+from .player import MpvWidget, StreamSource
 
 QUALITIES = [
     ("Source", "best"),
@@ -50,10 +50,6 @@ QComboBox QAbstractItemView { background: #1f1f23; border: 1px solid #3a3a44; ou
                               padding: 4px; selection-background-color: #772ce8; }
 QLabel#status, QLabel#chatStatus { color: #adadb8; padding: 0 6px; }
 QLabel#chatStatus { background: #26262c; padding: 4px 8px; }
-QSlider::groove:horizontal { background: #3a3a44; height: 4px; border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #a970ff; border-radius: 2px; }
-QSlider::handle:horizontal { background: #efeff1; width: 12px; height: 12px; margin: -4px 0;
-                             border-radius: 6px; }
 QSplitter::handle { background: #26262c; }
 QSplitter::handle:hover { background: #772ce8; }
 """
@@ -99,16 +95,6 @@ class MainWindow(QMainWindow):
         )
         self.quality.activated.connect(lambda _i: self.channel and self.open_channel(self.channel))
         self.status = QLabel(objectName="status")
-        self.mute_btn = QPushButton("Mute")
-        self.mute_btn.setToolTip("Mute/unmute (M)")
-        self.mute_btn.clicked.connect(self.player.toggle_mute)
-        self.volume = QSlider(Qt.Horizontal)
-        self.volume.setRange(0, MAX_VOLUME)
-        self.volume.setValue(self.player.volume)
-        self.volume.setFixedWidth(110)
-        self.volume.setFocusPolicy(Qt.NoFocus)
-        self.volume.setToolTip("Volume (↑ ↓ or scroll over the video)")
-        self.volume.valueChanged.connect(self.player.set_volume)
         chat_btn = QPushButton("Chat")
         chat_btn.setToolTip("Show/hide chat (C)")
         chat_btn.clicked.connect(self.toggle_chat)
@@ -124,8 +110,6 @@ class MainWindow(QMainWindow):
         bar_layout.addWidget(open_btn)
         bar_layout.addWidget(self.quality)
         bar_layout.addWidget(self.status, 1)
-        bar_layout.addWidget(self.mute_btn)
-        bar_layout.addWidget(self.volume)
         bar_layout.addWidget(account_lbl)
         bar_layout.addWidget(chat_btn)
 
@@ -149,8 +133,7 @@ class MainWindow(QMainWindow):
         self.player.ready.connect(self._on_player_ready)
         self.player.fullscreen_requested.connect(self.toggle_fullscreen)
         self.player.chat_toggle_requested.connect(self.toggle_chat)
-        self.player.volume_changed.connect(self._on_volume)
-        self.player.mute_changed.connect(lambda muted: self.mute_btn.setText("Unmute" if muted else "Mute"))
+        self.player.volume_changed.connect(lambda v: self.settings.setValue("volume", v))
         self.source.status.connect(self.status.setText)
         self.source.stopped.connect(self.status.setText)
 
@@ -195,12 +178,6 @@ class MainWindow(QMainWindow):
             self.chat.join(channel)
         self.settings.setValue("channel", channel)
         self.settings.setValue("quality", self.quality.currentText())
-
-    def _on_volume(self, volume: int):
-        self.settings.setValue("volume", volume)
-        self.volume.blockSignals(True)
-        self.volume.setValue(volume)
-        self.volume.blockSignals(False)
 
     def toggle_chat(self):
         self.chat.setVisible(not self.chat.isVisible())

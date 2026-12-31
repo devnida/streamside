@@ -21,6 +21,8 @@ roughly the cost of mpv alone.
 ## Features
 
 - Video and chat in a single window, resized together (adjustable divider)
+- Rewind what you have already watched and jump back to live (kept in memory,
+  up to about 500 MB: roughly ten minutes at 1080p60)
 - Hardware-accelerated decoding (`hwdec=auto-safe`: NVDEC, VA-API, VideoToolbox, …)
 - Twitch ad segments skipped by streamlink (the video stays black, with a
   notice, until they end)
@@ -90,9 +92,11 @@ streamside https://twitch.tv/xqc -q 480p   # …or link, with a quality
 
 | Key / mouse            | Action                       |
 |------------------------|------------------------------|
-| Slider in the top bar, mouse wheel, `↑` `↓`, `9` `0` | Volume |
+| Mouse wheel, `↑` `↓`, `9` `0` | Volume |
 | `m`                    | Mute                         |
 | `Space`                | Pause                        |
+| `←` `→`                | Back / forward 10 seconds    |
+| Move the mouse         | Show the control bar (seek, LIVE, volume) |
 | `f`, `F11`, double-click | Fullscreen                 |
 | `Esc`                  | Leave fullscreen             |
 | `c`                    | Show / hide chat             |

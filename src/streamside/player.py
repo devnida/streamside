@@ -27,7 +27,11 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel
 
-MAX_VOLUME = 130  # percent; above 100 mpv amplifies
+from .controls import MAX_VOLUME, ControlBar, format_behind
+
+SEEK_STEP = 10  # seconds, for the arrow keys
+LIVE_MARGIN = 3  # how far from the newest data "live" lands, to avoid stalling
+LIVE_THRESHOLD = 10  # closer than this to the newest data counts as live
 
 
 def _gl_proc_resolver():
@@ -66,7 +70,6 @@ class MpvWidget(QOpenGLWidget):
     fullscreen_requested = Signal()
     chat_toggle_requested = Signal()
     volume_changed = Signal(int)
-    mute_changed = Signal(bool)
 
     def __init__(self, volume: int = 70, parent=None):
         super().__init__(parent)
@@ -82,7 +85,10 @@ class MpvWidget(QOpenGLWidget):
             input_default_bindings="no",
             input_vo_keyboard="no",
             cache="yes",
-            demuxer_max_bytes="64MiB",
+            # Rewind buffer. mpv lends the unused part of max_bytes to the back
+            # buffer, but only if the latter isn't 0; so this is ~500 MiB in all.
+            demuxer_max_bytes="500MiB",
+            demuxer_max_back_bytes="1MiB",
             volume=volume,
             osd_level=0,  # messages are drawn by Qt, see show_message()
             ytdl="no",
@@ -98,6 +104,22 @@ class MpvWidget(QOpenGLWidget):
         self._message_timer = QTimer(self, singleShot=True, interval=1000)
         self._message_timer.timeout.connect(self._restore_notice)
         self._notice = ""  # stays on screen, unlike messages
+
+        self.setMouseTracking(True)
+        self.controls = ControlBar(self)
+        self.controls.hide()
+        self.controls.pause_clicked.connect(self.toggle_pause)
+        self.controls.live_clicked.connect(self.go_live)
+        self.controls.mute_clicked.connect(self.toggle_mute)
+        self.controls.fullscreen_clicked.connect(self.fullscreen_requested)
+        self.controls.volume_moved.connect(self.set_volume)
+        self.controls.seek_bar.seek_requested.connect(self._seek_fraction)
+        self.controls.seek_bar.preview.connect(self._preview_fraction)
+        self._hide_timer = QTimer(self, singleShot=True, interval=2500)
+        self._hide_timer.timeout.connect(self._hide_controls)
+        self._refresh_timer = QTimer(self, interval=250)
+        self._refresh_timer.timeout.connect(self._refresh_controls)
+
         self._ctx = None
         self._resolver = None
         self._wheel = 0  # scroll distance not yet turned into a volume step
@@ -128,6 +150,7 @@ class MpvWidget(QOpenGLWidget):
         )
 
     def shutdown(self):
+        self._refresh_timer.stop()
         if self._ctx is not None:
             self.makeCurrent()
             self._ctx.free()
@@ -174,7 +197,96 @@ class MpvWidget(QOpenGLWidget):
     def toggle_mute(self):
         self.mpv.mute = not self.mpv.mute
         self.show_message("Muted" if self.mpv.mute else f"Volume: {self.volume}%")
-        self.mute_changed.emit(bool(self.mpv.mute))
+
+    def toggle_pause(self):
+        self.mpv.pause = not self.mpv.pause
+        self._refresh_controls()
+
+    # --- Rewind ----------------------------------------------------------
+    def _buffered(self) -> tuple[float, float] | None:
+        """Oldest and newest second that can be played from memory."""
+        ranges = (self.mpv.demuxer_cache_state or {}).get("seekable-ranges")
+        if not ranges:
+            return None
+        start, end = max(((r["start"], r["end"]) for r in ranges), key=lambda r: r[1])
+        return (start, end) if end > start else None
+
+    def _seek_to(self, position: float):
+        buffered = self._buffered()
+        if buffered is None:
+            return
+        start, end = buffered
+        target = max(start, min(end - LIVE_MARGIN, position))
+        try:
+            self.mpv.command("seek", target, "absolute")
+        except SystemError:  # nothing playing (any more)
+            return
+        self.show_controls()
+
+    def seek_by(self, seconds: float):
+        position = self.mpv.time_pos
+        if position is not None:
+            self._seek_to(position + seconds)
+
+    def go_live(self):
+        self._seek_to(float("inf"))
+        self.mpv.pause = False
+        self._refresh_controls()
+
+    def _seek_fraction(self, fraction: float):
+        if buffered := self._buffered():
+            start, end = buffered
+            self._seek_to(start + fraction * (end - start))
+
+    def _preview_fraction(self, fraction: float):
+        if buffered := self._buffered():
+            self.controls.behind.setText(format_behind((1 - fraction) * (buffered[1] - buffered[0])))
+
+    # --- Control bar -----------------------------------------------------
+    def show_controls(self):
+        if not self.controls.isVisible():
+            self._refresh_controls()
+            self._place_controls()
+            self.controls.show()
+            self._refresh_timer.start()
+        self._hide_timer.start()
+
+    def _hide_controls(self):
+        if self.controls.underMouse() or self.controls.seek_bar.dragging:
+            self._hide_timer.start()
+            return
+        self.controls.hide()
+        self._refresh_timer.stop()
+
+    def _refresh_controls(self):
+        bar = self.controls
+        bar.set_state(bool(self.mpv.pause), bool(self.mpv.mute), self.volume)
+        if bar.seek_bar.dragging:
+            return
+        buffered, position = self._buffered(), self.mpv.time_pos
+        if buffered is None or position is None:
+            bar.behind.clear()
+            bar.seek_bar.set_position(1.0)
+            bar.set_live(False)
+            return
+        start, end = buffered
+        behind = max(0.0, end - position)
+        live = behind < LIVE_THRESHOLD
+        bar.set_live(live)
+        bar.behind.setText("" if live else format_behind(behind))
+        bar.seek_bar.set_position(1.0 if live else max(0.0, min(1.0, (position - start) / (end - start))))
+
+    def _place_controls(self):
+        height = self.controls.sizeHint().height()
+        self.controls.setGeometry(0, self.height() - height, self.width(), height)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_controls()
+
+    def mouseMoveEvent(self, event):
+        self.show_controls()
+        super().mouseMoveEvent(event)
 
     def wheelEvent(self, event):
         # Trackpads send many tiny deltas: add them up to whole wheel notches
@@ -205,7 +317,11 @@ class MpvWidget(QOpenGLWidget):
         elif text == "c":
             self.chat_toggle_requested.emit()
         elif key == Qt.Key_Space:
-            self.mpv.pause = not self.mpv.pause
+            self.toggle_pause()
+        elif key == Qt.Key_Left:
+            self.seek_by(-SEEK_STEP)
+        elif key == Qt.Key_Right:
+            self.seek_by(SEEK_STEP)
         else:
             super().keyPressEvent(event)
 

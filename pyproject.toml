@@ -17,6 +17,7 @@ dependencies = [
 keywords = ["twitch", "mpv", "streamlink", "chat", "qt"]
 classifiers = [
     "Environment :: X11 Applications :: Qt",
+    "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Video :: Display",

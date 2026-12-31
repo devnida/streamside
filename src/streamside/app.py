@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
     QPushButton, QSplitter, QVBoxLayout, QWidget,
@@ -53,6 +53,10 @@ QLabel#chatStatus { background: #26262c; padding: 4px 8px; }
 QSplitter::handle { background: #26262c; }
 QSplitter::handle:hover { background: #772ce8; }
 """
+
+
+if sys.platform == "darwin":  # 1pt is 1px here, not 1.33px as on Linux
+    STYLE = STYLE.replace("font-size: 10.5pt", "font-size: 14px")
 
 
 def normalize_channel(text: str) -> str:
@@ -212,11 +216,24 @@ def quality_label(value: str | None) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--run-streamlink"]:  # see StreamSource._streamlink_cmd
+        from streamlink_cli.main import main as streamlink_main
+        sys.argv = ["streamlink", *argv[1:]]
+        return streamlink_main() or 0
+
     parser = argparse.ArgumentParser(prog="streamside", description="Watch a Twitch stream and its chat in one window")
     parser.add_argument("channel", nargs="?", help="Twitch channel or link (e.g. xqc)")
     parser.add_argument("-q", "--quality", help="quality: best, 1080p60, 720p60, 480p, 360p, audio_only")
     parser.add_argument("--version", action="version", version=f"streamside {__version__}")
     args = parser.parse_args(argv)
+
+    if sys.platform == "darwin":
+        # The default is OpenGL 2.1, too old for mpv's hardware decoding path
+        fmt = QSurfaceFormat()
+        fmt.setVersion(4, 1)
+        fmt.setProfile(QSurfaceFormat.CoreProfile)
+        QSurfaceFormat.setDefaultFormat(fmt)
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("streamside")

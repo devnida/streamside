@@ -16,6 +16,7 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / 
 ACCOUNT_FILE = CONFIG_DIR / "account.json"
 
 _CHATTERINO_SETTINGS = [
+    Path.home() / "Library/Application Support/chatterino/Settings/settings.json",  # macOS
     Path.home() / ".local/share/chatterino/Settings/settings.json",
     Path.home() / ".var/app/com.chatterino.chatterino/data/chatterino/Settings/settings.json",
 ]

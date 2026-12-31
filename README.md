@@ -5,7 +5,8 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](https://www.python.org)
 [![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational.svg)](#requirements)
 
-Watch a Twitch stream and its chat side by side in **one lightweight native window**.
+Watch a Twitch stream and its chat side by side in **one lightweight native window**,
+without watching ads.
 
 ![streamside showing a Twitch stream with its chat alongside](docs/screenshot.png)
 
@@ -20,12 +21,12 @@ roughly the cost of mpv alone.
 
 ## Features
 
+- **No ads**: Twitch ads are never shown. While one is running the video stays
+  black, with a notice saying how long it can last, then the stream starts
 - Video and chat in a single window, resized together (adjustable divider)
 - Rewind what you have already watched and jump back to live (kept in memory,
   up to about 500 MB: roughly ten minutes at 1080p60)
 - Hardware-accelerated decoding (`hwdec=auto-safe`: NVDEC, VA-API, VideoToolbox, …)
-- Twitch ad segments skipped by streamlink (the video stays black, with a
-  notice, until they end)
 - Twitch, 7TV, BTTV and FFZ emotes, animated included (global and per channel)
 - Twitch badges (moderator, VIP, subscriber, …), with known bots marked;
   hover a badge or emote for its name
